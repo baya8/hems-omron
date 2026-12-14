@@ -1,8 +1,11 @@
 package main
 
 import (
+	"errors"
+	"net"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseHourlyResponse_Valid(t *testing.T) {
@@ -142,5 +145,63 @@ func TestParseHourlyResponse_Errors(t *testing.T) {
 				t.Errorf("expected error containing %q, got %q", tc.wantErr, err.Error())
 			}
 		})
+	}
+}
+
+func TestFetchRawHTTPFromAddr_Success(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to listen: %v", err)
+	}
+	defer ln.Close()
+
+	wantResp := "HTTP/1.1 200 OK\r\n\r\n{DEV001&0&20260101&1&2&3&4&5}"
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		buf := make([]byte, 1024)
+		_, _ = conn.Read(buf)
+		_, _ = conn.Write([]byte(wantResp))
+	}()
+
+	got, err := fetchRawHTTPFromAddr(ln.Addr().String(), "127.0.0.1", "/getinfo.cgi", time.Second, time.Second)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got != wantResp {
+		t.Errorf("response mismatch: got %q, want %q", got, wantResp)
+	}
+}
+
+func TestFetchRawHTTPFromAddr_ReadTimeout(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to listen: %v", err)
+	}
+	defer ln.Close()
+
+	done := make(chan struct{})
+	defer close(done)
+
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		// リクエストを受け取っても応答せず、テスト終了まで接続を保持する
+		<-done
+	}()
+
+	_, err = fetchRawHTTPFromAddr(ln.Addr().String(), "127.0.0.1", "/getinfo.cgi", time.Second, 50*time.Millisecond)
+	if err == nil {
+		t.Fatal("expected timeout error, got nil")
+	}
+	var netErr net.Error
+	if !errors.As(err, &netErr) || !netErr.Timeout() {
+		t.Errorf("expected net.Error timeout, got %T: %v", err, err)
 	}
 }

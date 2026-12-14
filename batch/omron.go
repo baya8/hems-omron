@@ -86,17 +86,21 @@ func parseHourlyResponse(raw string) ([]HourlyRecord, error) {
 }
 
 func (c *OmronClient) fetchRawHTTP(path string) (string, error) {
-	conn, err := net.DialTimeout("tcp", c.IP+":80", tcpDialTimeout)
+	return fetchRawHTTPFromAddr(net.JoinHostPort(c.IP, "80"), c.IP, path, tcpDialTimeout, tcpIOTimeout)
+}
+
+func fetchRawHTTPFromAddr(addr, host, path string, dialTimeout, ioTimeout time.Duration) (string, error) {
+	conn, err := net.DialTimeout("tcp", addr, dialTimeout)
 	if err != nil {
 		return "", err
 	}
 	defer conn.Close()
 
-	if err := conn.SetDeadline(time.Now().Add(tcpIOTimeout)); err != nil {
+	if err := conn.SetDeadline(time.Now().Add(ioTimeout)); err != nil {
 		return "", err
 	}
 
-	if _, err := fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", path, c.IP); err != nil {
+	if _, err := fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", path, host); err != nil {
 		return "", err
 	}
 
