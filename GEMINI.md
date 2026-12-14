@@ -38,3 +38,16 @@ ECHONET Liteの履歴プロパティは書き込み禁止のため、Webサー�
 - 取得したデータのグラフ化（Webダッシュボード化）。
 - 毎日決まった時間に CSV を自動更新する常駐処理の実装。
 - 30分ごとのリアルタイム値を記録し、欠落のない詳細ログを作成する機能。
+
+## 6. バッチの結合テスト (`integration`)
+`batch/usecase_integration_test.go` に、`integration` ビルドタグ付きの結合テストを配置している。実 MariaDB 10.11 とローカルのモック TCP サーバーを使い、`BatchProcessor` のユースケースを検証する。
+
+### テストケース (`TestUsecase_FetchReFetchRetryAndBackfill`)
+- **初回取得（正常系）**: 24時間分のデータが `is_failed = FALSE`、`error_message = NULL`、`retried_at = NULL` で保存される。
+- **正常データの再取得**: 正常な既存レコードを再取得して更新しても、`error_message` と `retried_at` が `NULL` のまま維持される。
+- **取得失敗とリトライ復旧**: 取得失敗時に 24時間分が `is_failed = TRUE` で記録され、`RetryFailedDates` で再取得に成功すると `error_message = 'recovered'` と `retried_at` が設定される。`excludeDate` に指定された日付は除外され、`is_failed = TRUE` のまま残る。
+- **バックフィル (`RunBackfill`)**: 取得済みの日付はスキップされ、未取得の日付のみ取得・保存される。また、バックフィル中の取得失敗は DB に記録されない。
+
+### 実行方法
+- 環境変数 `TEST_DB_DSN` に MariaDB への接続文字列を設定したうえで、`go test -tags=integration -v ./batch/...` を実行する（未設定時は結合テストがスキップされる）。
+- GitHub Actions（`.github/workflows/docker-build.yml`）の `test` ジョブでは、`mariadb:10.11` サービスを起動して自動で実行される。
