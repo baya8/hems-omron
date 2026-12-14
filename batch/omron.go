@@ -8,8 +8,14 @@ import (
 	"time"
 )
 
+const (
+	tcpDialTimeout = 5 * time.Second
+	tcpIOTimeout   = 10 * time.Second
+)
+
 type OmronClient struct {
 	IP       string
+	Port     string
 	DeviceID string
 }
 
@@ -24,6 +30,10 @@ func (c *OmronClient) FetchHourlyData(date string) ([]HourlyRecord, error) {
 		return nil, err
 	}
 
+	return parseHourlyResponse(raw)
+}
+
+func parseHourlyResponse(raw string) ([]HourlyRecord, error) {
 	startIdx := strings.Index(raw, "{")
 	endIdx := strings.LastIndex(raw, "}")
 	if startIdx == -1 || endIdx <= startIdx {
@@ -43,14 +53,24 @@ func (c *OmronClient) FetchHourlyData(date string) ([]HourlyRecord, error) {
 	sells := strings.Split(parts[6], ",")
 	buys := strings.Split(parts[7], ",")
 
-	var records []HourlyRecord
+	records := make([]HourlyRecord, 0, 24)
 	for i := 0; i < 24; i++ {
 		var g1, g2, gT, s, b int
-		if i < len(gens1) { fmt.Sscanf(gens1[i], "%d", &g1) }
-		if i < len(gens2) { fmt.Sscanf(gens2[i], "%d", &g2) }
-		if i < len(gensT) { fmt.Sscanf(gensT[i], "%d", &gT) }
-		if i < len(sells) { fmt.Sscanf(sells[i], "%d", &s) }
-		if i < len(buys) { fmt.Sscanf(buys[i], "%d", &b) }
+		if i < len(gens1) {
+			fmt.Sscanf(gens1[i], "%d", &g1)
+		}
+		if i < len(gens2) {
+			fmt.Sscanf(gens2[i], "%d", &g2)
+		}
+		if i < len(gensT) {
+			fmt.Sscanf(gensT[i], "%d", &gT)
+		}
+		if i < len(sells) {
+			fmt.Sscanf(sells[i], "%d", &s)
+		}
+		if i < len(buys) {
+			fmt.Sscanf(buys[i], "%d", &b)
+		}
 
 		records = append(records, HourlyRecord{
 			Hour:        i,
@@ -67,19 +87,33 @@ func (c *OmronClient) FetchHourlyData(date string) ([]HourlyRecord, error) {
 }
 
 func (c *OmronClient) fetchRawHTTP(path string) (string, error) {
-	conn, err := net.DialTimeout("tcp", c.IP+":80", 5*time.Second)
+	port := c.Port
+	if port == "" {
+		port = "80"
+	}
+	return fetchRawHTTPFromAddr(net.JoinHostPort(c.IP, port), c.IP, path, tcpDialTimeout, tcpIOTimeout)
+}
+
+func fetchRawHTTPFromAddr(addr, host, path string, dialTimeout, ioTimeout time.Duration) (string, error) {
+	conn, err := net.DialTimeout("tcp", addr, dialTimeout)
 	if err != nil {
 		return "", err
 	}
 	defer conn.Close()
 
-	fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", path, c.IP)
-	
+	if err := conn.SetDeadline(time.Now().Add(ioTimeout)); err != nil {
+		return "", err
+	}
+
+	if _, err := fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", path, host); err != nil {
+		return "", err
+	}
+
 	var sb strings.Builder
 	_, err = io.Copy(&sb, conn)
 	if err != nil {
 		return "", err
 	}
-	
+
 	return sb.String(), nil
 }

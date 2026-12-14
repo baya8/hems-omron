@@ -5,6 +5,7 @@
 *.so
 *.dylib
 bin/
+batch/batch
 omron_batch
 omron_energy_tool
 get_all_realtime

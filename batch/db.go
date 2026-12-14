@@ -42,29 +42,25 @@ func (db *DB) Close() {
 }
 
 // SaveHourlyData は 1時間分のデータを保存または更新する
-func (db *DB) SaveHourlyData(date string, record HourlyRecord, recordFailure bool) error {
+func (db *DB) SaveHourlyData(date string, record HourlyRecord) error {
 	now := time.Now().In(jst)
-	
-	var exists bool
-	err := db.conn.QueryRow("SELECT EXISTS(SELECT 1 FROM energy_data WHERE date = ? AND hour = ?)", date, record.Hour).Scan(&exists)
-	if err != nil {
-		return err
-	}
 
-	if exists {
-		query := `
-			UPDATE energy_data SET
-				gen_1 = ?, gen_2 = ?, gen_total = ?, consumption = ?, selling = ?, buying = ?,
-				is_failed = FALSE, error_message = 'recovered', retried_at = ?
-			WHERE date = ? AND hour = ?`
-		_, err = db.conn.Exec(query, record.Gen1, record.Gen2, record.GenTotal, record.Consumption, record.Selling, record.Buying, now, date, record.Hour)
-	} else {
-		query := `
-			INSERT INTO energy_data 
-				(date, hour, gen_1, gen_2, gen_total, consumption, selling, buying, is_failed, error_message, fetched_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, FALSE, NULL, ?)`
-		_, err = db.conn.Exec(query, date, record.Hour, record.Gen1, record.Gen2, record.GenTotal, record.Consumption, record.Selling, record.Buying, now)
-	}
+	// 既存レコードが失敗状態 (is_failed = TRUE) だった場合のみ、復旧情報 (error_message, retried_at) を更新する
+	query := `
+		INSERT INTO energy_data
+			(date, hour, gen_1, gen_2, gen_total, consumption, selling, buying, is_failed, error_message, fetched_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, FALSE, NULL, ?)
+		ON DUPLICATE KEY UPDATE
+			gen_1 = VALUES(gen_1),
+			gen_2 = VALUES(gen_2),
+			gen_total = VALUES(gen_total),
+			consumption = VALUES(consumption),
+			selling = VALUES(selling),
+			buying = VALUES(buying),
+			error_message = IF(is_failed, 'recovered', error_message),
+			retried_at = IF(is_failed, VALUES(fetched_at), retried_at),
+			is_failed = FALSE`
+	_, err := db.conn.Exec(query, date, record.Hour, record.Gen1, record.Gen2, record.GenTotal, record.Consumption, record.Selling, record.Buying, now)
 	return err
 }
 

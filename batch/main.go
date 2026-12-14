@@ -47,7 +47,7 @@ func main() {
 	// 1. バックフィルモード（範囲指定）
 	if *startDate != "" {
 		if *endDate == "" {
-			*endDate = time.Now().AddDate(0, 0, -1).Format("20060102")
+			*endDate = time.Now().In(jst).AddDate(0, 0, -1).Format("20060102")
 		}
 		processor.RunBackfill(*startDate, *endDate)
 		log.Println("Bulk import finished.")
