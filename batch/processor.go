@@ -60,7 +60,7 @@ func (p *BatchProcessor) ProcessDate(date string, recordFailure bool) {
 	}
 
 	for _, r := range records {
-		if err := p.DB.SaveHourlyData(date, r, recordFailure); err != nil {
+		if err := p.DB.SaveHourlyData(date, r); err != nil {
 			log.Printf("Error saving data for %s %02d:00 : %v", date, r.Hour, err)
 			if recordFailure {
 				p.DB.SaveFailedRecord(date, r.Hour, err.Error())
