@@ -15,6 +15,7 @@ const (
 
 type OmronClient struct {
 	IP       string
+	Port     string
 	DeviceID string
 }
 
@@ -86,7 +87,11 @@ func parseHourlyResponse(raw string) ([]HourlyRecord, error) {
 }
 
 func (c *OmronClient) fetchRawHTTP(path string) (string, error) {
-	return fetchRawHTTPFromAddr(net.JoinHostPort(c.IP, "80"), c.IP, path, tcpDialTimeout, tcpIOTimeout)
+	port := c.Port
+	if port == "" {
+		port = "80"
+	}
+	return fetchRawHTTPFromAddr(net.JoinHostPort(c.IP, port), c.IP, path, tcpDialTimeout, tcpIOTimeout)
 }
 
 func fetchRawHTTPFromAddr(addr, host, path string, dialTimeout, ioTimeout time.Duration) (string, error) {

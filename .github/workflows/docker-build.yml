@@ -14,6 +14,21 @@ env:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: rootpass
+          MARIADB_DATABASE: omron_energy
+          MARIADB_USER: omron
+          MARIADB_PASSWORD: omronpass
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -23,8 +38,10 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Run unit tests
-        run: go test -v ./batch/...
+      - name: Run unit and integration tests
+        env:
+          TEST_DB_DSN: "omron:omronpass@tcp(127.0.0.1:3306)/omron_energy?parseTime=true"
+        run: go test -tags=integration -v ./batch/...
 
   build-and-push:
     needs: test
