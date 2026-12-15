@@ -17,6 +17,7 @@ fetch_omron_final_history
 
 # Docker Data & Secrets
 docker/.env
+.env.deploy
 docker/mariadb_data/
 docker/grafana_data/
 
