@@ -8,7 +8,15 @@ description: Synology NASへ最新のDockerイメージとcompose.ymlをSSHデ�
 
 ## 事前確認
 1. リポジトリルートに `.env.deploy` が存在することを確認する（無い場合は `.env.deploy.example` を参考に作成を案内する）。
-2. `git status` で未コミットの変更がないか、または最新イメージが GitHub Actions でビルド済みかを確認する。
+2. `main` ブランチの直近のマージ済み PR と、GitHub Actions（`docker-build.yml`）の最新実行結果を確認する。
+   ```bash
+   gh pr list --state merged --base main --limit 3
+   gh run list --branch main --workflow docker-build.yml --limit 3
+   ```
+   - **デプロイ実行条件**: `main` の最新実行が `completed` かつ `success`（`test` および `build-and-push` が成功し、最新 Docker イメージのプッシュが完了している状態）であること。
+   - 実行中（`in_progress`）の場合は `gh run watch <RUN_ID>` 等で完了を待ってから実行する。
+   - 失敗（`failure`）の場合はデプロイを実行せず、エラー内容をユーザーへ報告する。
+3. ローカルで `git status` を確認し、想定外の未コミット変更がないか確認する。
 
 ## 実行手順
 
