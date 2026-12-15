@@ -86,6 +86,20 @@ docker compose run --rm batch
 docker compose run --rm batch /omron_batch -start 20170901
 ```
 
+### 5.4 Synology NAS へのデプロイ
+1. テンプレートから `.env.deploy` を作成し、接続先情報を設定します（`.env.deploy` は `.gitignore` 対象です）。
+   ```bash
+   cp .env.deploy.example .env.deploy
+   ```
+2. `--dry-run` で設定と SSH 接続を確認します（コンテナ操作は行いません）。
+   ```bash
+   ./scripts/deploy.sh --dry-run
+   ```
+3. 問題がなければデプロイを実行します（不要イメージを削除する場合は `--prune` を付けます）。
+   ```bash
+   ./scripts/deploy.sh
+   ```
+
 ## 6. Grafana での可視化
 
 1. `http://(サーバーのIP):3000` にアクセス（初期ID/PW: `admin/(設定したPW)`）。
