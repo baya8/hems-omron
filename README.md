@@ -91,11 +91,16 @@ docker compose run --rm batch /omron_batch -start 20170901
    ```bash
    cp .env.deploy.example .env.deploy
    ```
-2. `--dry-run` で設定と SSH 接続を確認します（コンテナ操作は行いません）。
+2. `main` ブランチの直近のマージ済み PR と、GitHub Actions（`docker-build.yml`）のビルドが `completed` / `success` で完了していることを確認します（最新 Docker イメージがビルド・プッシュ済みであることがデプロイの前提条件です）。
+   ```bash
+   gh pr list --state merged --base main --limit 3
+   gh run list --branch main --workflow docker-build.yml --limit 3
+   ```
+3. `--dry-run` で設定と SSH 接続を確認します（コンテナ操作は行いません）。
    ```bash
    ./scripts/deploy.sh --dry-run
    ```
-3. 問題がなければデプロイを実行します（不要イメージを削除する場合は `--prune` を付けます）。
+4. 問題がなければデプロイを実行します（不要イメージを削除する場合は `--prune` を付けます）。
    ```bash
    ./scripts/deploy.sh
    ```
