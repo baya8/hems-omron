@@ -89,6 +89,7 @@ SSH_OPTS=(
 )
 
 SCP_OPTS=(
+  -O
   -P "${DEPLOY_PORT}"
   -i "${SSH_KEY_PATH}"
   -o BatchMode=yes
@@ -110,7 +111,14 @@ if [[ "${PRUNE}" == "true" ]]; then
   REMOTE_CMDS+=("docker image prune -f")
 fi
 
-REMOTE_SCRIPT="$(IFS=' && '; echo "${REMOTE_CMDS[*]}")"
+REMOTE_SCRIPT=""
+for cmd in "${REMOTE_CMDS[@]}"; do
+  if [[ -z "${REMOTE_SCRIPT}" ]]; then
+    REMOTE_SCRIPT="${cmd}"
+  else
+    REMOTE_SCRIPT="${REMOTE_SCRIPT} && ${cmd}"
+  fi
+done
 
 if [[ "${DRY_RUN}" == "true" ]]; then
   echo "[DRY-RUN] 設定検証に成功しました。"
