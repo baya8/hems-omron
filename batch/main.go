@@ -87,8 +87,8 @@ func main() {
 		hasErr = true
 	}
 
-	// 過去の失敗分のリトライ
-	if err := processor.RetryFailedDates(today); err != nil {
+	// 過去の失敗分のリトライ（同一実行で処理済みの当日分・前日分は除外）
+	if err := processor.RetryFailedDates(today, yesterday); err != nil {
 		hasErr = true
 	}
 

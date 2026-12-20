@@ -1,8 +1,16 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   db:
     image: mariadb:10.11
     container_name: omron_mariadb
     restart: always
+    mem_limit: 512m
+    logging: *default-logging
     environment:
       MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD}
       MARIADB_DATABASE: ${MARIADB_DATABASE}
@@ -23,6 +31,8 @@ services:
       dockerfile: docker/Dockerfile
     image: ghcr.io/baya8/hems-omron-batch:latest
     container_name: omron_batch
+    mem_limit: 128m
+    logging: *default-logging
     environment:
       DB_DSN: "${MARIADB_USER}:${MARIADB_PASSWORD}@tcp(db:3306)/${MARIADB_DATABASE}?parseTime=true&loc=Asia%2FTokyo"
       OMRON_IP: "${OMRON_IP}"
@@ -38,6 +48,8 @@ services:
     image: grafana/grafana-oss:latest
     container_name: omron_grafana
     restart: always
+    mem_limit: 512m
+    logging: *default-logging
     ports:
       - "3000:3000"
     environment:

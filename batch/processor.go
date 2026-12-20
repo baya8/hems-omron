@@ -82,7 +82,7 @@ func (p *BatchProcessor) ProcessDate(date string, recordFailure bool) error {
 }
 
 // RetryFailedDates は過去に失敗したデータを再取得する
-func (p *BatchProcessor) RetryFailedDates(excludeDate string) error {
+func (p *BatchProcessor) RetryFailedDates(excludeDates ...string) error {
 	failedDates, err := p.DB.GetFailedDates()
 	if err != nil {
 		log.Printf("Error getting failed dates: %v", err)
@@ -93,10 +93,15 @@ func (p *BatchProcessor) RetryFailedDates(excludeDate string) error {
 		return nil
 	}
 
+	excluded := make(map[string]struct{}, len(excludeDates))
+	for _, d := range excludeDates {
+		excluded[d] = struct{}{}
+	}
+
 	log.Printf("Retrying failed dates: %v", failedDates)
 	failedCount := 0
 	for _, fd := range failedDates {
-		if fd == excludeDate {
+		if _, skip := excluded[fd]; skip {
 			continue
 		}
 		// リトライ時は失敗を記録（更新）する (true)
