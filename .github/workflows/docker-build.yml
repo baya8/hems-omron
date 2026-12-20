@@ -4,9 +4,23 @@ on:
   push:
     branches:
       - main
+    paths:
+      - 'batch/**'
+      - 'docker/Dockerfile'
+      - 'docker/init.sql'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/docker-build.yml'
   pull_request:
     branches:
       - main
+    paths:
+      - 'batch/**'
+      - 'docker/Dockerfile'
+      - 'docker/init.sql'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/docker-build.yml'
 
 env:
   REGISTRY: ghcr.io

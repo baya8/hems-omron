@@ -14,6 +14,7 @@ description: Synology NASへ最新のDockerイメージとcompose.ymlをSSHデ�
    gh run list --branch main --workflow docker-build.yml --limit 3
    ```
    - **デプロイ実行条件**: `main` の最新実行が `completed` かつ `success`（`test` および `build-and-push` が成功し、最新 Docker イメージのプッシュが完了している状態）であること。
+   - `compose.yml` やドキュメント類のみの変更で `docker-build.yml` が起動しなかった場合は、直近の `main` の実行が `completed` かつ `success` であればデプロイしてよい。
    - 実行中（`in_progress`）の場合は `gh run watch <RUN_ID>` 等で完了を待ってから実行する。
    - 失敗（`failure`）の場合はデプロイを実行せず、エラー内容をユーザーへ報告する。
 3. ローカルで `git status` を確認し、想定外の未コミット変更がないか確認する。
