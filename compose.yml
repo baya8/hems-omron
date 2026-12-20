@@ -55,6 +55,8 @@ services:
     environment:
       - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD}
       - TZ=Asia/Tokyo
+      - GF_DATABASE_WAL=true
+      - GF_DATABASE_QUERY_RETRIES=5
     networks:
       - hems-omron
     volumes:
