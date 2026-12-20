@@ -14,12 +14,12 @@ services:
       - hems-omron
     volumes:
       - db_data:/var/lib/mysql
-      - ./init.sql:/docker-entrypoint-initdb.d/init.sql
+      - ./docker/init.sql:/docker-entrypoint-initdb.d/init.sql
 
   # バッチ実行用のコンテナ
   batch:
     build:
-      context: ..
+      context: .
       dockerfile: docker/Dockerfile
     image: ghcr.io/baya8/hems-omron-batch:latest
     container_name: omron_batch
@@ -56,4 +56,6 @@ networks:
 
 volumes:
   db_data:
+    name: docker_db_data
   grafana_data:
+    name: docker_grafana_data

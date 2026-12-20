@@ -16,6 +16,7 @@ fetch_omron_hourly
 fetch_omron_final_history
 
 # Docker Data & Secrets
+.env
 docker/.env
 .env.deploy
 docker/mariadb_data/
