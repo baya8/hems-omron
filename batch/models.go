@@ -7,22 +7,23 @@ import (
 
 // EnergyData は energy_data テーブルのレコード
 type EnergyData struct {
-	Date         string         `db:"date"`
-	Hour         int            `db:"hour"`
-	Gen1         int            `db:"gen_1"`
-	Gen2         int            `db:"gen_2"`
-	Gen3         int            `db:"gen_3"`
-	Gen4         int            `db:"gen_4"`
-	Gen5         int            `db:"gen_5"`
-	GenTotal     int            `db:"gen_total"`
-	Consumption  int            `db:"consumption"`
-	Selling      int            `db:"selling"`
-	Buying       int            `db:"buying"`
-	IsFailed     bool           `db:"is_failed"`
-	ErrorMessage sql.NullString `db:"error_message"`
-	FetchedAt    time.Time      `db:"fetched_at"`
-	RetriedAt    sql.NullTime   `db:"retried_at"`
-	CorrectedAt  sql.NullTime   `db:"corrected_at"`
+	Date         string
+	Hour         int
+	MeasuredAt   time.Time
+	Gen1         int
+	Gen2         int
+	Gen3         sql.NullInt64
+	Gen4         sql.NullInt64
+	Gen5         sql.NullInt64
+	GenTotal     int
+	Consumption  int
+	Selling      int
+	Buying       int
+	IsFailed     bool
+	ErrorMessage sql.NullString
+	FetchedAt    time.Time
+	RetriedAt    sql.NullTime
+	CorrectedAt  sql.NullTime
 }
 
 // HourlyRecord はオムロンAPIから取得した1時間分のデータ

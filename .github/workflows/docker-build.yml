@@ -40,7 +40,7 @@ jobs:
 
       - name: Run unit and integration tests
         env:
-          TEST_DB_DSN: "omron:omronpass@tcp(127.0.0.1:3306)/omron_energy?parseTime=true"
+          TEST_DB_DSN: "omron:omronpass@tcp(127.0.0.1:3306)/omron_energy?parseTime=true&loc=Asia%2FTokyo"
         run: go test -tags=integration -v ./batch/...
 
   build-and-push:

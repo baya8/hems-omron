@@ -144,28 +144,12 @@ func setupIntegrationDB(t *testing.T) *DB {
 		db.Close()
 	})
 
-	createTableSQL := `
-	CREATE TABLE IF NOT EXISTS energy_data (
-		date DATE NOT NULL,
-		hour TINYINT NOT NULL,
-		gen_1 INT NOT NULL DEFAULT 0,
-		gen_2 INT NOT NULL DEFAULT 0,
-		gen_3 INT NOT NULL DEFAULT 0,
-		gen_4 INT NOT NULL DEFAULT 0,
-		gen_5 INT NOT NULL DEFAULT 0,
-		gen_total INT NOT NULL DEFAULT 0,
-		consumption INT NOT NULL DEFAULT 0,
-		selling INT NOT NULL DEFAULT 0,
-		buying INT NOT NULL DEFAULT 0,
-		is_failed BOOLEAN NOT NULL DEFAULT FALSE,
-		error_message TEXT DEFAULT NULL,
-		fetched_at DATETIME NOT NULL,
-		retried_at DATETIME DEFAULT NULL,
-		corrected_at DATETIME DEFAULT NULL,
-		PRIMARY KEY (date, hour)
-	);`
-	if _, err := db.conn.Exec(createTableSQL); err != nil {
-		t.Fatalf("failed to ensure energy_data table: %v", err)
+	schemaBytes, err := os.ReadFile("../docker/init.sql")
+	if err != nil {
+		t.Fatalf("failed to read docker/init.sql: %v", err)
+	}
+	if _, err := db.conn.Exec(string(schemaBytes)); err != nil {
+		t.Fatalf("failed to ensure energy_data table from docker/init.sql: %v", err)
 	}
 	if _, err := db.conn.Exec("TRUNCATE TABLE energy_data"); err != nil {
 		t.Fatalf("failed to truncate energy_data: %v", err)
@@ -179,11 +163,11 @@ func fetchRowForCheck(t *testing.T, db *DB, date string, hour int) EnergyData {
 	var row EnergyData
 	var dt time.Time
 	err := db.conn.QueryRow(`
-		SELECT date, hour, gen_1, gen_2, gen_total, consumption, selling, buying,
+		SELECT date, hour, measured_at, gen_1, gen_2, gen_total, consumption, selling, buying,
 		       is_failed, error_message, fetched_at, retried_at
 		FROM energy_data
 		WHERE date = ? AND hour = ?`, date, hour).Scan(
-		&dt, &row.Hour, &row.Gen1, &row.Gen2, &row.GenTotal,
+		&dt, &row.Hour, &row.MeasuredAt, &row.Gen1, &row.Gen2, &row.GenTotal,
 		&row.Consumption, &row.Selling, &row.Buying,
 		&row.IsFailed, &row.ErrorMessage, &row.FetchedAt, &row.RetriedAt,
 	)
@@ -207,13 +191,18 @@ func TestUsecase_FetchReFetchRetryAndBackfill(t *testing.T) {
 
 	// ユースケース1: 初回取得（正常系）
 	srv.SetResponse("20260101", buildMockHourlyHTTPResponse("DEV001", "20260101", 1000, 500, 900, 100))
-	processor.ProcessDate("20260101", true)
+	if err := processor.ProcessDate("20260101", true); err != nil {
+		t.Fatalf("unexpected error on initial fetch: %v", err)
+	}
 
 	ok, err := db.IsDateFetched("20260101")
 	if err != nil || !ok {
 		t.Fatalf("expected 20260101 to be fetched completely, ok=%v err=%v", ok, err)
 	}
 	row12 := fetchRowForCheck(t, db, "20260101", 12)
+	if row12.MeasuredAt.Format("2006-01-02 15:04:05") != "2026-01-01 12:00:00" {
+		t.Fatalf("unexpected measured_at: got %s, want 2026-01-01 12:00:00", row12.MeasuredAt.Format("2006-01-02 15:04:05"))
+	}
 	if row12.GenTotal != 1500 || row12.Consumption != 700 || row12.IsFailed {
 		t.Fatalf("unexpected hour 12 data after initial fetch: %+v", row12)
 	}
@@ -221,24 +210,48 @@ func TestUsecase_FetchReFetchRetryAndBackfill(t *testing.T) {
 		t.Fatalf("expected NULL error_message and retried_at on initial fetch, got %+v", row12)
 	}
 
-	// ユースケース2: 正常データの再取得（error_message='recovered' や retried_at がセットされないこと）
+	// ユースケース2: 正常データの再取得（error_message='recovered' や retried_at がセットされず、fetched_at は更新されること）
+	oldFetchedAt := time.Date(2020, 1, 1, 0, 0, 0, 0, jst)
+	if _, err := db.conn.Exec("UPDATE energy_data SET fetched_at = ? WHERE date = '2026-01-01' AND hour = 12", oldFetchedAt); err != nil {
+		t.Fatalf("failed to backdate fetched_at: %v", err)
+	}
 	srv.SetResponse("20260101", buildMockHourlyHTTPResponse("DEV001", "20260101", 1200, 800, 1100, 100))
-	processor.ProcessDate("20260101", true)
+	if err := processor.ProcessDate("20260101", true); err != nil {
+		t.Fatalf("unexpected error on re-fetch: %v", err)
+	}
 
 	row12Updated := fetchRowForCheck(t, db, "20260101", 12)
 	if row12Updated.GenTotal != 2000 || row12Updated.Consumption != 1000 {
 		t.Fatalf("expected updated values on re-fetch, got %+v", row12Updated)
+	}
+	if !row12Updated.FetchedAt.After(oldFetchedAt) {
+		t.Fatalf("expected fetched_at to be updated on re-fetch, got %v (old=%v)", row12Updated.FetchedAt, oldFetchedAt)
 	}
 	if row12Updated.ErrorMessage.Valid || row12Updated.RetriedAt.Valid {
 		t.Fatalf("expected NULL error_message and retried_at when re-fetching healthy record, got error_message=%+v retried_at=%+v",
 			row12Updated.ErrorMessage, row12Updated.RetriedAt)
 	}
 
+	// ユースケース2b: 正常データ取得済み日の再取得が一時失敗しても、既存レコードが is_failed=TRUE で上書きされないこと
+	srv.SetResponse("20260101", "HTTP/1.1 500 Internal Server Error\r\n\r\nbroken")
+	if err := processor.ProcessDate("20260101", true); err == nil {
+		t.Fatalf("expected error on transient fetch failure")
+	}
+	row12Protected := fetchRowForCheck(t, db, "20260101", 12)
+	if row12Protected.IsFailed || row12Protected.GenTotal != 2000 {
+		t.Fatalf("expected healthy row to be preserved on transient failure, got %+v", row12Protected)
+	}
+	srv.SetResponse("20260101", buildMockHourlyHTTPResponse("DEV001", "20260101", 1200, 800, 1100, 100))
+
 	// ユースケース3: 取得失敗の記録と RetryFailedDates による復旧（excludeDate の除外含む）
 	srv.SetResponse("20260102", "HTTP/1.1 500 Internal Server Error\r\n\r\nbroken")
 	srv.SetResponse("20260103", "HTTP/1.1 500 Internal Server Error\r\n\r\nbroken")
-	processor.ProcessDate("20260102", true)
-	processor.ProcessDate("20260103", true)
+	if err := processor.ProcessDate("20260102", true); err == nil {
+		t.Fatalf("expected error for 20260102")
+	}
+	if err := processor.ProcessDate("20260103", true); err == nil {
+		t.Fatalf("expected error for 20260103")
+	}
 
 	failedRow := fetchRowForCheck(t, db, "20260102", 12)
 	if !failedRow.IsFailed || !failedRow.ErrorMessage.Valid {
@@ -248,7 +261,9 @@ func TestUsecase_FetchReFetchRetryAndBackfill(t *testing.T) {
 	// 20260102・20260103 を正常応答に切り替え、20260103 を除外してリトライする
 	srv.SetResponse("20260102", buildMockHourlyHTTPResponse("DEV001", "20260102", 600, 400, 300, 50))
 	srv.SetResponse("20260103", buildMockHourlyHTTPResponse("DEV001", "20260103", 700, 300, 200, 50))
-	processor.RetryFailedDates("20260103")
+	if err := processor.RetryFailedDates("20260103"); err != nil {
+		t.Fatalf("unexpected error on RetryFailedDates: %v", err)
+	}
 
 	recoveredRow := fetchRowForCheck(t, db, "20260102", 12)
 	if recoveredRow.IsFailed {
@@ -273,7 +288,9 @@ func TestUsecase_FetchReFetchRetryAndBackfill(t *testing.T) {
 	srv.SetResponse("20260104", buildMockHourlyHTTPResponse("DEV001", "20260104", 500, 500, 400, 80))
 	srv.ResetRequests()
 
-	processor.RunBackfill("20260101", "20260104")
+	if err := processor.RunBackfill("20260101", "20260104"); err != nil {
+		t.Fatalf("unexpected error in backfill: %v", err)
+	}
 
 	reqs := srv.Requests()
 	for _, r := range reqs {
@@ -285,9 +302,11 @@ func TestUsecase_FetchReFetchRetryAndBackfill(t *testing.T) {
 		t.Fatalf("expected 20260104 to be fetched by backfill, ok=%v err=%v", ok, err)
 	}
 
-	// バックフィル中の失敗は DB に記録されない
+	// バックフィル中の失敗は DB に記録されない（戻り値はエラーになる）
 	srv.SetResponse("20260105", "HTTP/1.1 500 Internal Server Error\r\n\r\nbroken")
-	processor.RunBackfill("20260105", "20260105")
+	if err := processor.RunBackfill("20260105", "20260105"); err == nil {
+		t.Fatalf("expected error when backfill fails")
+	}
 
 	var count0105 int
 	if err := db.conn.QueryRow("SELECT COUNT(*) FROM energy_data WHERE date = '20260105'").Scan(&count0105); err != nil {

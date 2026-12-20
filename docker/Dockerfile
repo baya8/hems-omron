@@ -10,7 +10,7 @@ RUN go mod download
 COPY . .
 
 # 全ての .go ファイルをコンパイル対象に含める
-RUN go build -o /omron_batch batch/*.go
+RUN go build -o /omron_batch ./batch
 
 FROM alpine:latest
 RUN apk --no-cache add tzdata

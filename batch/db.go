@@ -41,12 +41,8 @@ func (db *DB) Close() {
 	db.conn.Close()
 }
 
-// SaveHourlyData は 1時間分のデータを保存または更新する
-func (db *DB) SaveHourlyData(date string, record HourlyRecord) error {
-	now := time.Now().In(jst)
-
-	// 既存レコードが失敗状態 (is_failed = TRUE) だった場合のみ、復旧情報 (error_message, retried_at) を更新する
-	query := `
+const (
+	upsertHourlySQL = `
 		INSERT INTO energy_data
 			(date, hour, gen_1, gen_2, gen_total, consumption, selling, buying, is_failed, error_message, fetched_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, FALSE, NULL, ?)
@@ -59,28 +55,83 @@ func (db *DB) SaveHourlyData(date string, record HourlyRecord) error {
 			buying = VALUES(buying),
 			error_message = IF(is_failed, 'recovered', error_message),
 			retried_at = IF(is_failed, VALUES(fetched_at), retried_at),
-			is_failed = FALSE`
-	_, err := db.conn.Exec(query, date, record.Hour, record.Gen1, record.Gen2, record.GenTotal, record.Consumption, record.Selling, record.Buying, now)
-	return err
-}
+			is_failed = FALSE,
+			fetched_at = VALUES(fetched_at)`
 
-// SaveFailedRecord は取得に失敗した際に、値を 0 として保存する
-func (db *DB) SaveFailedRecord(date string, hour int, errMsg string) error {
-	now := time.Now().In(jst)
-	
-	// 失敗時は各値を 0 にして保存、すでにレコードがある場合は is_failed を TRUE にしてエラーを記録
-	query := `
-		INSERT INTO energy_data 
+	upsertFailedSQL = `
+		INSERT INTO energy_data
 			(date, hour, gen_1, gen_2, gen_total, consumption, selling, buying, is_failed, error_message, fetched_at)
 		VALUES (?, ?, 0, 0, 0, 0, 0, 0, TRUE, ?, ?)
-		ON DUPLICATE KEY UPDATE is_failed = TRUE, error_message = VALUES(error_message), fetched_at = VALUES(fetched_at)`
-	_, err := db.conn.Exec(query, date, hour, errMsg, now)
+		ON DUPLICATE KEY UPDATE
+			error_message = IF(is_failed, VALUES(error_message), error_message),
+			fetched_at = IF(is_failed, VALUES(fetched_at), fetched_at)`
+)
+
+// SaveHourlyData は 1時間分のデータを保存または更新する
+func (db *DB) SaveHourlyData(date string, record HourlyRecord) error {
+	now := time.Now().In(jst)
+	_, err := db.conn.Exec(upsertHourlySQL, date, record.Hour, record.Gen1, record.Gen2, record.GenTotal, record.Consumption, record.Selling, record.Buying, now)
 	return err
 }
 
-// GetFailedDates は取得に失敗している（is_failed=true）日付の一覧を取得する
+// SaveDailyData は 1日分のデータを単一トランザクションで保存または更新する
+func (db *DB) SaveDailyData(date string, records []HourlyRecord) error {
+	tx, err := db.conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	stmt, err := tx.Prepare(upsertHourlySQL)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+
+	now := time.Now().In(jst)
+	for _, record := range records {
+		if _, err := stmt.Exec(date, record.Hour, record.Gen1, record.Gen2, record.GenTotal, record.Consumption, record.Selling, record.Buying, now); err != nil {
+			return fmt.Errorf("failed to save hour %02d: %w", record.Hour, err)
+		}
+	}
+
+	return tx.Commit()
+}
+
+// SaveFailedRecord は取得に失敗した際に、値を 0 として保存する（既存の正常データは上書きしない）
+func (db *DB) SaveFailedRecord(date string, hour int, errMsg string) error {
+	now := time.Now().In(jst)
+	_, err := db.conn.Exec(upsertFailedSQL, date, hour, errMsg, now)
+	return err
+}
+
+// SaveDailyFailedRecords は 1日分（0〜23時）の失敗レコードを単一トランザクションで保存する
+func (db *DB) SaveDailyFailedRecords(date string, errMsg string) error {
+	tx, err := db.conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	stmt, err := tx.Prepare(upsertFailedSQL)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+
+	now := time.Now().In(jst)
+	for h := 0; h < 24; h++ {
+		if _, err := stmt.Exec(date, h, errMsg, now); err != nil {
+			return fmt.Errorf("failed to save failed record for hour %02d: %w", h, err)
+		}
+	}
+
+	return tx.Commit()
+}
+
+// GetFailedDates は取得に失敗している（is_failed=true）日付の一覧を YYYYMMDD 形式で取得する
 func (db *DB) GetFailedDates() ([]string, error) {
-	rows, err := db.conn.Query("SELECT DISTINCT date FROM energy_data WHERE is_failed = TRUE")
+	rows, err := db.conn.Query("SELECT DISTINCT DATE_FORMAT(date, '%Y%m%d') FROM energy_data WHERE is_failed = TRUE ORDER BY date ASC")
 	if err != nil {
 		return nil, err
 	}
@@ -93,6 +144,9 @@ func (db *DB) GetFailedDates() ([]string, error) {
 			return nil, err
 		}
 		dates = append(dates, date)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	return dates, nil
 }

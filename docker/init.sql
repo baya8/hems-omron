@@ -1,23 +1,23 @@
-CREATE DATABASE IF NOT EXISTS omron_energy;
-USE omron_energy;
-
 -- 太陽光発電送信ユニットから取得した生データを保存する
 CREATE TABLE IF NOT EXISTS energy_data (
     date DATE NOT NULL,
-    hour TINYINT NOT NULL,
-    gen_1 INT NOT NULL DEFAULT 0 COMMENT 'パワーコントローラ1発電量',
-    gen_2 INT NOT NULL DEFAULT 0 COMMENT 'パワーコントローラ2発電量',
-    gen_3 INT NOT NULL DEFAULT 0 COMMENT '将来用3',
-    gen_4 INT NOT NULL DEFAULT 0 COMMENT '将来用4',
-    gen_5 INT NOT NULL DEFAULT 0 COMMENT '将来用5',
-    gen_total INT NOT NULL DEFAULT 0 COMMENT '1-5の合計発電量',
-    consumption INT NOT NULL DEFAULT 0 COMMENT '消費電力量',
-    selling INT NOT NULL DEFAULT 0 COMMENT '売電量',
-    buying INT NOT NULL DEFAULT 0 COMMENT '買電量',
+    hour TINYINT UNSIGNED NOT NULL CHECK (hour BETWEEN 0 AND 23),
+    measured_at DATETIME AS (DATE_ADD(CAST(date AS DATETIME), INTERVAL hour HOUR)) STORED COMMENT '計測日時 (Grafana時系列クエリ用)',
+    gen_1 INT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'パワーコントローラ1発電量 (Wh)',
+    gen_2 INT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'パワーコントローラ2発電量 (Wh)',
+    gen_3 INT UNSIGNED DEFAULT NULL COMMENT '将来用3 (Wh)',
+    gen_4 INT UNSIGNED DEFAULT NULL COMMENT '将来用4 (Wh)',
+    gen_5 INT UNSIGNED DEFAULT NULL COMMENT '将来用5 (Wh)',
+    gen_total INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '1-5の合計発電量 (Wh)',
+    consumption INT NOT NULL DEFAULT 0 COMMENT '消費電力量 (Wh)',
+    selling INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '売電量 (Wh)',
+    buying INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '買電量 (Wh)',
     is_failed BOOLEAN NOT NULL DEFAULT FALSE COMMENT '取得失敗フラグ',
     error_message TEXT DEFAULT NULL COMMENT 'エラー内容',
-    fetched_at DATETIME NOT NULL COMMENT '保存日時',
-    retried_at DATETIME DEFAULT NULL COMMENT '再取得成功日時',
-    corrected_at DATETIME DEFAULT NULL COMMENT '手動補正日時',
-    PRIMARY KEY (date, hour)
-);
+    fetched_at DATETIME NOT NULL COMMENT '保存日時 (JST)',
+    retried_at DATETIME DEFAULT NULL COMMENT '再取得成功日時 (JST)',
+    corrected_at DATETIME DEFAULT NULL COMMENT '手動補正日時 (JST)',
+    PRIMARY KEY (date, hour),
+    INDEX idx_measured_at (measured_at),
+    INDEX idx_is_failed_date (is_failed, date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

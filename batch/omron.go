@@ -9,8 +9,9 @@ import (
 )
 
 const (
-	tcpDialTimeout = 5 * time.Second
-	tcpIOTimeout   = 10 * time.Second
+	tcpDialTimeout   = 5 * time.Second
+	tcpIOTimeout     = 10 * time.Second
+	maxResponseBytes = 1 << 20 // 1MB
 )
 
 type OmronClient struct {
@@ -110,9 +111,12 @@ func fetchRawHTTPFromAddr(addr, host, path string, dialTimeout, ioTimeout time.D
 	}
 
 	var sb strings.Builder
-	_, err = io.Copy(&sb, conn)
+	_, err = io.Copy(&sb, io.LimitReader(conn, maxResponseBytes+1))
 	if err != nil {
 		return "", err
+	}
+	if int64(sb.Len()) > maxResponseBytes {
+		return "", fmt.Errorf("response exceeds maximum allowed size (%d bytes)", maxResponseBytes)
 	}
 
 	return sb.String(), nil
