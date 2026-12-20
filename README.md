@@ -34,11 +34,11 @@
   - `db.go`: データベース操作（CRUD、JST処理）
   - `omron.go`: 計測ユニットとの通信（非標準HTTP/TCP通信）
   - `models.go`: データ構造体の定義
+- `compose.yml`: マルチコンテナ（DB, Grafana, Batch）の定義
+- `.env`: 環境変数設定（認証情報、接続先IP等）
 - `docker/`: 実行環境設定
-  - `compose.yml`: マルチコンテナ（DB, Grafana, Batch）の定義
   - `Dockerfile`: バッチ実行用コンテナのビルド設定
   - `init.sql`: データベース初期化スクリプト
-  - `.env`: 環境変数設定（認証情報、接続先IP等）
 
 ## 4. データベース仕様 (`energy_data` テーブル)
 
@@ -54,7 +54,7 @@
 ## 5. セットアップと実行
 
 ### 5.1 環境設定
-`docker/.env.example` ファイルを編集し、各設定値を入力してください。
+`.env.sample` ファイルを `.env` にコピーして編集し、各設定値を入力してください。
 ```env
 MARIADB_ROOT_PASSWORD=<YOUR_ROOT_PASSWORD>
 MARIADB_DATABASE=omron_energy
@@ -69,7 +69,6 @@ GRAFANA_ADMIN_PASSWORD=<YOUR_GRAFANA_PASSWORD>
 
 ### 5.2 起動方法
 ```bash
-cd docker
 # DBとGrafanaを常時起動
 docker compose up -d
 

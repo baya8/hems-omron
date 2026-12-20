@@ -72,7 +72,7 @@ if [[ ! -f "${SSH_KEY_PATH}" ]]; then
   exit 1
 fi
 
-COMPOSE_FILE_LOCAL="${COMPOSE_FILE_LOCAL:-docker/compose.yml}"
+COMPOSE_FILE_LOCAL="${COMPOSE_FILE_LOCAL:-compose.yml}"
 COMPOSE_FILE_REMOTE="${COMPOSE_FILE_REMOTE:-compose.yml}"
 LOCAL_COMPOSE_PATH="${REPO_ROOT}/${COMPOSE_FILE_LOCAL}"
 
