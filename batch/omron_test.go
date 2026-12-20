@@ -205,3 +205,53 @@ func TestFetchRawHTTPFromAddr_ReadTimeout(t *testing.T) {
 		t.Errorf("expected net.Error timeout, got %T: %v", err, err)
 	}
 }
+
+func TestFetchRawHTTPFromAddr_ExceedsMaxSize(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to listen: %v", err)
+	}
+	defer ln.Close()
+
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		buf := make([]byte, 1024)
+		_, _ = conn.Read(buf)
+		oversized := strings.Repeat("a", maxResponseBytes+10)
+		_, _ = conn.Write([]byte(oversized))
+	}()
+
+	_, err = fetchRawHTTPFromAddr(ln.Addr().String(), "127.0.0.1", "/getinfo.cgi", time.Second, time.Second)
+	if err == nil {
+		t.Fatal("expected size limit error, got nil")
+	}
+	if !strings.Contains(err.Error(), "exceeds maximum allowed size") {
+		t.Errorf("unexpected error: %v", err)
+	}
+}
+
+func TestRunBackfill_InvalidDate(t *testing.T) {
+	processor := NewBatchProcessor(nil, nil)
+
+	tests := []struct {
+		name  string
+		start string
+		end   string
+	}{
+		{name: "invalid start", start: "2026-01-01", end: "20260102"},
+		{name: "invalid end", start: "20260101", end: "invalid"},
+		{name: "start after end", start: "20260105", end: "20260101"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := processor.RunBackfill(tc.start, tc.end); err == nil {
+				t.Fatalf("expected error for start=%q end=%q, got nil", tc.start, tc.end)
+			}
+		})
+	}
+}

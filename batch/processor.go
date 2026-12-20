@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"log"
 	"time"
 )
@@ -17,76 +18,95 @@ func NewBatchProcessor(db *DB, client *OmronClient) *BatchProcessor {
 	}
 }
 
-// RunBackfill は指定された範囲のデータを一括取得する（失敗しても fetch_status には記録しない）
-func (p *BatchProcessor) RunBackfill(start, end string) {
+// RunBackfill は指定された範囲のデータを一括取得する（失敗しても DB には失敗レコードを記録しない）
+func (p *BatchProcessor) RunBackfill(start, end string) error {
 	startTime, err := time.Parse("20060102", start)
 	if err != nil {
-		log.Fatalf("Invalid start date: %v", err)
+		return fmt.Errorf("invalid start date %q: %w", start, err)
 	}
 	endTime, err := time.Parse("20060102", end)
 	if err != nil {
-		log.Fatalf("Invalid end date: %v", err)
+		return fmt.Errorf("invalid end date %q: %w", end, err)
+	}
+	if startTime.After(endTime) {
+		return fmt.Errorf("start date %s is after end date %s", start, end)
 	}
 
 	log.Printf("Running backfill from %s to %s...", start, end)
 
+	failedCount := 0
 	for d := startTime; !d.After(endTime); d = d.AddDate(0, 0, 1) {
 		dateStr := d.Format("20060102")
 
 		// すでに取得済みならスキップ
 		isFetched, err := p.DB.IsDateFetched(dateStr)
-		if err == nil && isFetched {
+		if err != nil {
+			log.Printf("Error checking fetch status for %s: %v", dateStr, err)
+		} else if isFetched {
 			log.Printf("Date %s : skipped", dateStr)
 			continue
 		}
 
 		// バックフィル時は失敗を記録しない (false)
-		p.ProcessDate(dateStr, false)
+		if err := p.ProcessDate(dateStr, false); err != nil {
+			failedCount++
+		}
 		time.Sleep(100 * time.Millisecond)
 	}
+
+	if failedCount > 0 {
+		return fmt.Errorf("backfill completed with %d failed date(s)", failedCount)
+	}
+	return nil
 }
 
 // ProcessDate は特定の日付のデータを取得してDBに保存する
-func (p *BatchProcessor) ProcessDate(date string, recordFailure bool) {
+func (p *BatchProcessor) ProcessDate(date string, recordFailure bool) error {
 	records, err := p.Client.FetchHourlyData(date)
 	if err != nil {
 		log.Printf("Error fetching data for %s: %v", date, err)
 		if recordFailure {
-			for h := 0; h < 24; h++ {
-				p.DB.SaveFailedRecord(date, h, err.Error())
+			if saveErr := p.DB.SaveDailyFailedRecords(date, err.Error()); saveErr != nil {
+				log.Printf("Error saving failed records for %s: %v", date, saveErr)
 			}
 		}
-		return
+		return fmt.Errorf("failed to fetch data for %s: %w", date, err)
 	}
 
-	for _, r := range records {
-		if err := p.DB.SaveHourlyData(date, r); err != nil {
-			log.Printf("Error saving data for %s %02d:00 : %v", date, r.Hour, err)
-			if recordFailure {
-				p.DB.SaveFailedRecord(date, r.Hour, err.Error())
-			}
-		}
+	if err := p.DB.SaveDailyData(date, records); err != nil {
+		log.Printf("Error saving data for %s: %v", date, err)
+		return fmt.Errorf("failed to save data for %s: %w", date, err)
 	}
 	log.Printf("Successfully processed data for %s", date)
+	return nil
 }
 
 // RetryFailedDates は過去に失敗したデータを再取得する
-func (p *BatchProcessor) RetryFailedDates(excludeDate string) {
+func (p *BatchProcessor) RetryFailedDates(excludeDate string) error {
 	failedDates, err := p.DB.GetFailedDates()
 	if err != nil {
 		log.Printf("Error getting failed dates: %v", err)
-		return
+		return fmt.Errorf("failed to get failed dates: %w", err)
 	}
 
-	if len(failedDates) > 0 {
-		log.Printf("Retrying failed dates: %v", failedDates)
-		for _, fd := range failedDates {
-			dateClean := fd[0:4] + fd[5:7] + fd[8:10]
-			if dateClean == excludeDate {
-				continue
-			}
-			// リトライ時は失敗を記録（更新）する (true)
-			p.ProcessDate(dateClean, true)
+	if len(failedDates) == 0 {
+		return nil
+	}
+
+	log.Printf("Retrying failed dates: %v", failedDates)
+	failedCount := 0
+	for _, fd := range failedDates {
+		if fd == excludeDate {
+			continue
+		}
+		// リトライ時は失敗を記録（更新）する (true)
+		if err := p.ProcessDate(fd, true); err != nil {
+			failedCount++
 		}
 	}
+
+	if failedCount > 0 {
+		return fmt.Errorf("retry failed for %d date(s)", failedCount)
+	}
+	return nil
 }

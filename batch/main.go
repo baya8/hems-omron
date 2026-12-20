@@ -10,7 +10,7 @@ import (
 
 func main() {
 	// フラグ設定
-	targetDate := flag.String("date", "", "Target date (YYYYMMDD). Default is yesterday.")
+	targetDate := flag.String("date", "", "Target date (YYYYMMDD). When omitted, processes today, yesterday, and retries failed dates.")
 	startDate := flag.String("start", "", "Start date for bulk import (YYYYMMDD).")
 	endDate := flag.String("end", "", "End date for bulk import (YYYYMMDD). Default is yesterday.")
 	flag.Parse()
@@ -49,30 +49,52 @@ func main() {
 		if *endDate == "" {
 			*endDate = time.Now().In(jst).AddDate(0, 0, -1).Format("20060102")
 		}
-		processor.RunBackfill(*startDate, *endDate)
+		if err := processor.RunBackfill(*startDate, *endDate); err != nil {
+			log.Fatalf("Bulk import failed: %v", err)
+		}
 		log.Println("Bulk import finished.")
 		return
 	}
 
-	// 2. 単発取得モード
-	if *targetDate == "" {
-		// デフォルトは「今日」を取得対象とする（日中の進捗確認のため）
-		*targetDate = time.Now().In(jst).Format("20060102")
+	// 2. 単発指定モード（指定日のみ処理）
+	if *targetDate != "" {
+		if _, err := time.Parse("20060102", *targetDate); err != nil {
+			log.Fatalf("Invalid target date %q: %v", *targetDate, err)
+		}
+		log.Printf("Starting batch for specified date: %s", *targetDate)
+		if err := processor.ProcessDate(*targetDate, true); err != nil {
+			log.Fatalf("Batch failed for date %s: %v", *targetDate, err)
+		}
+		log.Println("Batch finished.")
+		return
 	}
 
-	log.Printf("Starting batch for date: %s", *targetDate)
-	processor.ProcessDate(*targetDate, true)
+	// 3. 定期実行モード（当日分・前日分の更新と過去失敗分のリトライ）
+	now := time.Now().In(jst)
+	today := now.Format("20060102")
+	yesterday := now.AddDate(0, 0, -1).Format("20060102")
 
-	// 当日分だけでなく、前日分も確実に更新する（前日の最終データ確定のため）
-	yesterday := time.Now().In(jst).AddDate(0, 0, -1).Format("20060102")
-	if *targetDate != yesterday {
-		log.Printf("Also updating yesterday: %s", yesterday)
-		processor.ProcessDate(yesterday, true)
+	var hasErr bool
+
+	log.Printf("Starting batch for date: %s", today)
+	if err := processor.ProcessDate(today, true); err != nil {
+		hasErr = true
 	}
 
-	// 3. 過去の失敗分のリトライ
-	processor.RetryFailedDates(*targetDate)
+	// 前日分も確実に更新する（前日の最終データ確定のため）
+	log.Printf("Also updating yesterday: %s", yesterday)
+	if err := processor.ProcessDate(yesterday, true); err != nil {
+		hasErr = true
+	}
 
+	// 過去の失敗分のリトライ
+	if err := processor.RetryFailedDates(today); err != nil {
+		hasErr = true
+	}
+
+	if hasErr {
+		log.Fatalf("Batch finished with errors.")
+	}
 	log.Println("Batch finished.")
 }
 
