@@ -21,3 +21,8 @@ ALTER TABLE energy_data
     ADD INDEX idx_is_failed_date (is_failed, date),
     ENGINE=InnoDB,
     CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- 既存の未使用カラム (gen_3〜gen_5) の初期値 0 を NULL に統一する
+UPDATE energy_data
+SET gen_3 = NULL, gen_4 = NULL, gen_5 = NULL
+WHERE gen_3 = 0 AND gen_4 = 0 AND gen_5 = 0;
