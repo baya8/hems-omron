@@ -65,7 +65,51 @@ const (
 		ON DUPLICATE KEY UPDATE
 			error_message = IF(is_failed, VALUES(error_message), error_message),
 			fetched_at = IF(is_failed, VALUES(fetched_at), fetched_at)`
+
+	createSystemStateTableSQL = `
+		CREATE TABLE IF NOT EXISTS system_state (
+			state_key VARCHAR(64) NOT NULL,
+			state_value VARCHAR(255) NOT NULL,
+			updated_at DATETIME NOT NULL COMMENT '更新日時 (JST)',
+			PRIMARY KEY (state_key)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
+
+	upsertSystemStateSQL = `
+		INSERT INTO system_state (state_key, state_value, updated_at)
+		VALUES (?, ?, ?)
+		ON DUPLICATE KEY UPDATE
+			state_value = VALUES(state_value),
+			updated_at = VALUES(updated_at)`
+
+	stateKeyOmronLastIP  = "omron_last_ip"
+	stateKeyOmronLastMAC = "omron_last_mac"
 )
+
+// EnsureSystemStateTable は system_state テーブルが存在しない場合に作成する
+func (db *DB) EnsureSystemStateTable() error {
+	_, err := db.conn.Exec(createSystemStateTableSQL)
+	return err
+}
+
+// GetSystemState は system_state テーブルから指定キーの値を取得する（未登録時は空文字を返す）
+func (db *DB) GetSystemState(key string) (string, error) {
+	var value string
+	err := db.conn.QueryRow("SELECT state_value FROM system_state WHERE state_key = ?", key).Scan(&value)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return value, nil
+}
+
+// SetSystemState は system_state テーブルに指定キーの値を保存または更新する
+func (db *DB) SetSystemState(key, value string) error {
+	now := time.Now().In(jst)
+	_, err := db.conn.Exec(upsertSystemStateSQL, key, value, now)
+	return err
+}
 
 // SaveHourlyData は 1時間分のデータを保存または更新する
 func (db *DB) SaveHourlyData(date string, record HourlyRecord) error {

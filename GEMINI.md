@@ -42,11 +42,12 @@ ECHONET Liteの履歴プロパティは書き込み禁止のため、Webサー�
 ## 6. バッチの結合テスト (`integration`)
 `batch/usecase_integration_test.go` に、`integration` ビルドタグ付きの結合テストを配置している。実 MariaDB 10.11 とローカルのモック TCP サーバーを使い、`BatchProcessor` のユースケースを検証する。
 
-### テストケース (`TestUsecase_FetchReFetchRetryAndBackfill`)
+### テストケース (`TestUsecase_FetchReFetchRetryAndBackfill` / `TestUsecase_AutoDiscoveryAndDBCachePersistence`)
 - **初回取得（正常系）**: 24時間分のデータが `is_failed = FALSE`、`error_message = NULL`、`retried_at = NULL` で保存される。
 - **正常データの再取得**: 正常な既存レコードを再取得して更新しても、`error_message` と `retried_at` が `NULL` のまま維持される。
 - **取得失敗とリトライ復旧**: 取得失敗時に 24時間分が `is_failed = TRUE` で記録され、`RetryFailedDates` で再取得に成功すると `error_message = 'recovered'` と `retried_at` が設定される。`excludeDate` に指定された日付は除外され、`is_failed = TRUE` のまま残る。
 - **バックフィル (`RunBackfill`)**: 取得済みの日付はスキップされ、未取得の日付のみ取得・保存される。また、バックフィル中の取得失敗は DB に記録されない。
+- **自動探索とDBキャッシュ (`system_state`)**: 初期 IP が到達不能な場合に `Discoverer`（ARPキャッシュ → `solar-monitor` DNS → 物理 LAN `/24` の `.2`〜`.30` 完全直列 TCP:80 プローブ）で計測ユニットを特定し、`/getinfo.cgi` で本人確認のうえ `omron_last_ip` / `omron_last_mac` を `system_state` に保存する。次回起動時はキャッシュ IP へ直接接続し、探索が 0 回であることを検証する。
 
 ### 実行方法
 - 環境変数 `TEST_DB_DSN` に MariaDB への接続文字列を設定したうえで、`go test -tags=integration -v ./batch/...` を実行する（未設定時は結合テストがスキップされる）。

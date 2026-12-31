@@ -3,9 +3,11 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -148,11 +150,31 @@ func setupIntegrationDB(t *testing.T) *DB {
 	if err != nil {
 		t.Fatalf("failed to read docker/init.sql: %v", err)
 	}
-	if _, err := db.conn.Exec(string(schemaBytes)); err != nil {
-		t.Fatalf("failed to ensure energy_data table from docker/init.sql: %v", err)
+	for _, stmt := range strings.Split(string(schemaBytes), ";") {
+		trimmed := strings.TrimSpace(stmt)
+		if trimmed == "" {
+			continue
+		}
+		hasSQL := false
+		for _, line := range strings.Split(trimmed, "\n") {
+			l := strings.TrimSpace(line)
+			if l != "" && !strings.HasPrefix(l, "--") {
+				hasSQL = true
+				break
+			}
+		}
+		if !hasSQL {
+			continue
+		}
+		if _, err := db.conn.Exec(trimmed); err != nil {
+			t.Fatalf("failed to execute init.sql statement: %v\nSQL: %s", err, trimmed)
+		}
 	}
 	if _, err := db.conn.Exec("TRUNCATE TABLE energy_data"); err != nil {
 		t.Fatalf("failed to truncate energy_data: %v", err)
+	}
+	if _, err := db.conn.Exec("TRUNCATE TABLE system_state"); err != nil {
+		t.Fatalf("failed to truncate system_state: %v", err)
 	}
 
 	return db
@@ -314,5 +336,103 @@ func TestUsecase_FetchReFetchRetryAndBackfill(t *testing.T) {
 	}
 	if count0105 != 0 {
 		t.Fatalf("expected no failed rows recorded during backfill, got %d", count0105)
+	}
+}
+
+type integrationFakeDiscoverer struct {
+	calls int
+	ip    string
+}
+
+func (f *integrationFakeDiscoverer) Discover(ctx context.Context, verifyDate string) (string, error) {
+	f.calls++
+	return f.ip, nil
+}
+
+func TestUsecase_AutoDiscoveryAndDBCachePersistence(t *testing.T) {
+	db := setupIntegrationDB(t)
+	srv := startMockOmronServer(t)
+
+	srv.SetResponse("20260110", buildMockHourlyHTTPResponse("DEV001", "20260110", 800, 400, 500, 100))
+	srv.SetResponse("20260111", buildMockHourlyHTTPResponse("DEV001", "20260111", 900, 500, 600, 100))
+
+	arpData := strings.Join([]string{
+		"IP address       HW type     Flags       HW address            Mask     Device",
+		fmt.Sprintf("%s     0x1         0x2         AA:BB:CC:DD:EE:FF     *        eth0", srv.host),
+	}, "\n")
+	arpPath := filepath.Join(t.TempDir(), "arp")
+	if err := os.WriteFile(arpPath, []byte(arpData), 0600); err != nil {
+		t.Fatalf("failed to write temp arp file: %v", err)
+	}
+
+	// EnsureSystemStateTable の冪等性を検証
+	if err := db.EnsureSystemStateTable(); err != nil {
+		t.Fatalf("EnsureSystemStateTable failed: %v", err)
+	}
+
+	// 初回実行: 到達不能な初期 IP から自動探索で mockOmronServer を発見し、DB にキャッシュする
+	disc1 := &integrationFakeDiscoverer{ip: srv.host}
+	client1 := &OmronClient{
+		IP:         "192.0.2.1",
+		Port:       srv.port,
+		DeviceID:   "DEV001",
+		Discoverer: disc1,
+		OnVerifiedIP: func(ip string) {
+			if err := db.SetSystemState(stateKeyOmronLastIP, ip); err != nil {
+				t.Errorf("failed to persist %s: %v", stateKeyOmronLastIP, err)
+			}
+			if mac := LookupMACInARPFile(arpPath, ip); mac != "" {
+				if err := db.SetSystemState(stateKeyOmronLastMAC, mac); err != nil {
+					t.Errorf("failed to persist %s: %v", stateKeyOmronLastMAC, err)
+				}
+			}
+		},
+	}
+
+	processor1 := NewBatchProcessor(db, client1)
+	if err := processor1.ProcessDate("20260110", true); err != nil {
+		t.Fatalf("unexpected error on initial run with auto-discovery: %v", err)
+	}
+	if disc1.calls != 1 {
+		t.Fatalf("expected discovery to run once on initial execution, got %d", disc1.calls)
+	}
+	if ok, err := db.IsDateFetched("20260110"); err != nil || !ok {
+		t.Fatalf("expected 20260110 to be fetched completely, ok=%v err=%v", ok, err)
+	}
+
+	cachedIP, err := db.GetSystemState(stateKeyOmronLastIP)
+	if err != nil {
+		t.Fatalf("failed to read cached IP: %v", err)
+	}
+	if cachedIP != srv.host {
+		t.Fatalf("cached IP mismatch: got %q, want %q", cachedIP, srv.host)
+	}
+	cachedMAC, err := db.GetSystemState(stateKeyOmronLastMAC)
+	if err != nil {
+		t.Fatalf("failed to read cached MAC: %v", err)
+	}
+	if cachedMAC != "aa:bb:cc:dd:ee:ff" {
+		t.Fatalf("cached MAC mismatch: got %q, want %q", cachedMAC, "aa:bb:cc:dd:ee:ff")
+	}
+
+	// 次回実行: DB キャッシュ IP を初期値として起動すれば、.env (FallbackIP) が古くても探索 0 回で成功する
+	disc2 := &integrationFakeDiscoverer{ip: "192.0.2.99"}
+	client2 := &OmronClient{
+		IP:         cachedIP,
+		FallbackIP: "192.0.2.1",
+		Port:       srv.port,
+		DeviceID:   "DEV001",
+		Discoverer: disc2,
+	}
+
+	processor2 := NewBatchProcessor(db, client2)
+	if err := processor2.ProcessDate("20260111", true); err != nil {
+		t.Fatalf("unexpected error on cached run: %v", err)
+	}
+	if disc2.calls != 0 {
+		t.Fatalf("expected 0 discovery calls when cached IP works, got %d", disc2.calls)
+	}
+	if ok, err := db.IsDateFetched("20260111"); err != nil || !ok {
+		t.Fatalf("expected 20260111 to be fetched completely, ok=%v err=%v", ok, err)
 	}
 }
