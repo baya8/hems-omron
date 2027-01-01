@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"strings"
 	"time"
@@ -14,24 +16,98 @@ const (
 	maxResponseBytes = 1 << 20 // 1MB
 )
 
+type deviceDiscoverer interface {
+	Discover(ctx context.Context, verifyDate string) (string, error)
+}
+
 type OmronClient struct {
-	IP       string
-	Port     string
-	DeviceID string
+	IP           string
+	FallbackIP   string
+	Port         string
+	DeviceID     string
+	Discoverer   deviceDiscoverer
+	OnVerifiedIP func(ip string)
+
+	discoveryAttempted bool
+	verifiedRecorded   bool
 }
 
 func (c *OmronClient) FetchHourlyData(date string) ([]HourlyRecord, error) {
+	var firstErr error
+
+	if c.IP != "" {
+		records, err := c.fetchHourlyDataOnce(c.IP, date)
+		if err == nil {
+			c.recordVerified(c.IP)
+			return records, nil
+		}
+		firstErr = err
+	}
+
+	if c.FallbackIP != "" && c.FallbackIP != c.IP {
+		log.Printf("[Discovery] Connection to %s failed (%v); trying fallback IP %s", c.IP, firstErr, c.FallbackIP)
+		records, err := c.fetchHourlyDataOnce(c.FallbackIP, date)
+		if err == nil {
+			c.IP = c.FallbackIP
+			c.FallbackIP = ""
+			c.recordVerified(c.IP)
+			return records, nil
+		}
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
+
+	if c.Discoverer != nil && !c.discoveryAttempted {
+		c.discoveryAttempted = true
+		log.Printf("[Discovery] Connection failed; starting safe IP discovery...")
+		discoveredIP, discErr := c.Discoverer.Discover(context.Background(), date)
+		if discErr == nil && discoveredIP != "" {
+			records, fetchErr := c.fetchHourlyDataOnce(discoveredIP, date)
+			if fetchErr == nil {
+				log.Printf("[Discovery] Switched OMRON IP: %s -> %s", c.IP, discoveredIP)
+				c.IP = discoveredIP
+				c.FallbackIP = ""
+				c.recordVerified(c.IP)
+				return records, nil
+			}
+			return nil, fmt.Errorf("failed to fetch data from discovered IP %s: %w", discoveredIP, fetchErr)
+		}
+		if discErr != nil {
+			log.Printf("[Discovery] Device discovery failed: %v", discErr)
+			if firstErr != nil {
+				return nil, fmt.Errorf("%w (auto-discovery failed: %v)", firstErr, discErr)
+			}
+			return nil, fmt.Errorf("auto-discovery failed: %w", discErr)
+		}
+	}
+
+	if firstErr != nil {
+		return nil, firstErr
+	}
+	return nil, fmt.Errorf("OMRON IP is not configured")
+}
+
+func (c *OmronClient) fetchHourlyDataOnce(ip, date string) ([]HourlyRecord, error) {
 	// IG1: PCS1, IG2: PCS2, IG0: Total, ISI: Sold, IBI: Bought
 	start := date + "00"
 	end := date + "23"
 	path := fmt.Sprintf("/getinfo.cgi?%s&0&%s&%s&IG1&IG2&IG0&ISI&IBI", c.DeviceID, start, end)
 
-	raw, err := c.fetchRawHTTP(path)
+	raw, err := c.fetchRawHTTPToIP(ip, path)
 	if err != nil {
 		return nil, err
 	}
 
 	return parseHourlyResponse(raw)
+}
+
+func (c *OmronClient) recordVerified(ip string) {
+	if c.OnVerifiedIP == nil || c.verifiedRecorded || ip == "" {
+		return
+	}
+	c.verifiedRecorded = true
+	c.OnVerifiedIP(ip)
 }
 
 func parseHourlyResponse(raw string) ([]HourlyRecord, error) {
@@ -87,12 +163,12 @@ func parseHourlyResponse(raw string) ([]HourlyRecord, error) {
 	return records, nil
 }
 
-func (c *OmronClient) fetchRawHTTP(path string) (string, error) {
+func (c *OmronClient) fetchRawHTTPToIP(ip, path string) (string, error) {
 	port := c.Port
 	if port == "" {
 		port = "80"
 	}
-	return fetchRawHTTPFromAddr(net.JoinHostPort(c.IP, port), c.IP, path, tcpDialTimeout, tcpIOTimeout)
+	return fetchRawHTTPFromAddr(net.JoinHostPort(ip, port), ip, path, tcpDialTimeout, tcpIOTimeout)
 }
 
 func fetchRawHTTPFromAddr(addr, host, path string, dialTimeout, ioTimeout time.Duration) (string, error) {

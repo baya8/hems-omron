@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -20,13 +22,24 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	omronIP, err := requireEnv("OMRON_IP")
-	if err != nil {
-		log.Fatal(err)
-	}
 	deviceID, err := requireEnv("OMRON_DEVICE_ID")
 	if err != nil {
 		log.Fatal(err)
+	}
+
+	// 任意の環境変数を取得（未設定・変更時は自動探索＋DBキャッシュで追従）
+	envIP := strings.TrimSpace(os.Getenv("OMRON_IP"))
+	envMAC, err := normalizeMAC(os.Getenv("OMRON_MAC"))
+	if err != nil {
+		log.Fatalf("Invalid OMRON_MAC: %v", err)
+	}
+	scanMaxHost := DefaultScanMaxHost
+	if rawMaxHost := strings.TrimSpace(os.Getenv("OMRON_SCAN_MAX_HOST")); rawMaxHost != "" {
+		parsed, err := strconv.Atoi(rawMaxHost)
+		if err != nil || parsed < MinScanMaxHost || parsed > MaxScanMaxHost {
+			log.Fatalf("Invalid OMRON_SCAN_MAX_HOST %q: must be an integer between %d and %d", rawMaxHost, MinScanMaxHost, MaxScanMaxHost)
+		}
+		scanMaxHost = parsed
 	}
 
 	// DB接続とクライアント初期化
@@ -36,9 +49,55 @@ func main() {
 	}
 	defer db.Close()
 
+	if err := db.EnsureSystemStateTable(); err != nil {
+		log.Fatalf("Failed to ensure system_state table: %v", err)
+	}
+
+	cachedIP, err := db.GetSystemState(stateKeyOmronLastIP)
+	if err != nil {
+		log.Printf("Warning: failed to read %s from system_state: %v", stateKeyOmronLastIP, err)
+	}
+	cachedMAC, err := db.GetSystemState(stateKeyOmronLastMAC)
+	if err != nil {
+		log.Printf("Warning: failed to read %s from system_state: %v", stateKeyOmronLastMAC, err)
+	}
+
+	initialIP := envIP
+	fallbackIP := ""
+	if cachedIP != "" {
+		initialIP = cachedIP
+		if envIP != "" && envIP != cachedIP {
+			fallbackIP = envIP
+		}
+	}
+
+	knownMAC := cachedMAC
+	if envMAC != "" {
+		knownMAC = envMAC
+	}
+
+	discoverer := &Discoverer{
+		DeviceID:    deviceID,
+		KnownMAC:    knownMAC,
+		ScanMaxHost: scanMaxHost,
+	}
+
 	client := &OmronClient{
-		IP:       omronIP,
-		DeviceID: deviceID,
+		IP:         initialIP,
+		FallbackIP: fallbackIP,
+		DeviceID:   deviceID,
+		Discoverer: discoverer,
+		OnVerifiedIP: func(ip string) {
+			if err := db.SetSystemState(stateKeyOmronLastIP, ip); err != nil {
+				log.Printf("[Discovery] Failed to save %s (%s): %v", stateKeyOmronLastIP, ip, err)
+			}
+			if mac := LookupMACInARPFile(defaultProcNetARPPath, ip); mac != "" {
+				if err := db.SetSystemState(stateKeyOmronLastMAC, mac); err != nil {
+					log.Printf("[Discovery] Failed to save %s (%s): %v", stateKeyOmronLastMAC, mac, err)
+				}
+				discoverer.KnownMAC = mac
+			}
+		},
 	}
 
 	// プロセッサの生成

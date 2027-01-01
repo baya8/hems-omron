@@ -17,7 +17,9 @@ services:
       MARIADB_USER: ${MARIADB_USER}
       MARIADB_PASSWORD: ${MARIADB_PASSWORD}
       TZ: Asia/Tokyo
-    # 外部(ホスト)からのアクセスを遮断し、内部ネットワーク内でのみ通信
+    # ホスト内部のループバック(127.0.0.1)のみに公開し、外部LANからのアクセスは遮断
+    ports:
+      - "127.0.0.1:3306:3306"
     networks:
       - hems-omron
     volumes:
@@ -33,13 +35,15 @@ services:
     container_name: omron_batch
     mem_limit: 128m
     logging: *default-logging
+    # 物理LANのサブネットおよびARPテーブルを参照し、安全な自動IP探索を行うためにhostネットワークを使用
+    network_mode: host
     environment:
-      DB_DSN: "${MARIADB_USER}:${MARIADB_PASSWORD}@tcp(db:3306)/${MARIADB_DATABASE}?parseTime=true&loc=Asia%2FTokyo"
-      OMRON_IP: "${OMRON_IP}"
+      DB_DSN: "${MARIADB_USER}:${MARIADB_PASSWORD}@tcp(127.0.0.1:3306)/${MARIADB_DATABASE}?parseTime=true&loc=Asia%2FTokyo"
+      OMRON_IP: "${OMRON_IP:-}"
       OMRON_DEVICE_ID: "${OMRON_DEVICE_ID}"
+      OMRON_MAC: "${OMRON_MAC:-}"
+      OMRON_SCAN_MAX_HOST: "${OMRON_SCAN_MAX_HOST:-30}"
       TZ: Asia/Tokyo
-    networks:
-      - hems-omron
     depends_on:
       - db
 
