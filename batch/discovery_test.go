@@ -150,25 +150,56 @@ func TestIsSafeCandidateIP(t *testing.T) {
 	}
 }
 
+func buildPartialOmronSeries(count int) string {
+	vals := make([]string, count)
+	for i := range vals {
+		vals[i] = "100"
+	}
+	return strings.Join(vals, ",")
+}
+
 func TestVerifyOmronCandidate_RealMockServer(t *testing.T) {
+	partial23 := buildPartialOmronSeries(23)
+	tooMany25 := buildPartialOmronSeries(25)
+
 	tests := []struct {
 		name     string
 		response string
 		wantErr  bool
 	}{
 		{
-			name:     "valid omron cgi",
+			name:     "valid full day 24 fields",
 			response: buildValidOmronRawResponse("DEV001", "20260101"),
 			wantErr:  false,
 		},
 		{
-			name:     "html page rejected",
-			response: "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<html><body>router {a&b&c&d&e&f&g&h}</body></html>",
+			name:     "valid real device partial day 23 fields",
+			response: "HTTP/1.0 200 OK\r\nContent-Type: text/plain\n\n{00000000000000&2&DEV001&" + partial23 + "&" + partial23 + "&" + partial23 + "&" + partial23 + "&" + partial23 + "}\n",
+			wantErr:  false,
+		},
+		{
+			name:     "valid midnight 1 field",
+			response: "HTTP/1.0 200 OK\r\nContent-Type: text/plain\n\n{00000000000000&2&DEV001&0&0&0&0&0}\n",
+			wantErr:  false,
+		},
+		{
+			name:     "device id mismatch rejected",
+			response: "HTTP/1.0 200 OK\r\nContent-Type: text/plain\n\n{00000000000000&2&OTHER999&0&0&0&0&0}\n",
 			wantErr:  true,
 		},
 		{
-			name:     "short ig0 rejected",
-			response: "HTTP/1.1 200 OK\r\n\r\n{DEV001&0&20260101&1,2&1,2&1,2&1,2&1,2}",
+			name:     "non-numeric series rejected",
+			response: "HTTP/1.0 200 OK\r\nContent-Type: text/plain\n\n{00000000000000&2&DEV001&abc&0&0&0&0}\n",
+			wantErr:  true,
+		},
+		{
+			name:     "too many fields (>24) rejected",
+			response: "HTTP/1.0 200 OK\r\nContent-Type: text/plain\n\n{00000000000000&2&DEV001&" + tooMany25 + "&" + tooMany25 + "&" + tooMany25 + "&" + tooMany25 + "&" + tooMany25 + "}\n",
+			wantErr:  true,
+		},
+		{
+			name:     "html page rejected",
+			response: "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<html><body>router {a&b&c&d&e&f&g&h}</body></html>",
 			wantErr:  true,
 		},
 		{
