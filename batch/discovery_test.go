@@ -273,6 +273,9 @@ func TestDiscover_Step2_SequentialTCPProbe(t *testing.T) {
 			return makeTestLAN("eth0", "192.168.1.6", "192.168.1.1", "192.168.1.0/24"), nil
 		},
 		ProbeTCPFunc: func(ctx context.Context, addr string, timeout time.Duration) error {
+			if timeout != 1*time.Second {
+				t.Errorf("unexpected default probe dial timeout: got %s, want 1s", timeout)
+			}
 			cur := inFlight.Add(1)
 			defer inFlight.Add(-1)
 			for {

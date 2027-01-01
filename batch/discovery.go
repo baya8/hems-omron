@@ -21,7 +21,7 @@ const (
 
 	defaultProcNetRoutePath  = "/proc/net/route"
 	defaultProcNetARPPath    = "/proc/net/arp"
-	defaultProbeDialTimeout  = 200 * time.Millisecond
+	defaultProbeDialTimeout  = 1 * time.Second
 	defaultProbeInterval     = 100 * time.Millisecond
 	defaultVerifyDialTimeout = 1 * time.Second
 	defaultVerifyIOTimeout   = 3 * time.Second
