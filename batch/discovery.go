@@ -446,11 +446,33 @@ func verifyOmronCandidate(ip, port, deviceID, verifyDate string) error {
 	if len(parts) < 8 {
 		return fmt.Errorf("insufficient data parts: %d", len(parts))
 	}
-	if len(strings.Split(parts[5], ",")) < 24 {
-		return fmt.Errorf("unexpected IG0 field count: %d", len(strings.Split(parts[5], ",")))
+	if deviceID != "" && strings.TrimSpace(parts[2]) != deviceID && strings.TrimSpace(parts[0]) != deviceID {
+		return errors.New("device ID mismatch in response")
+	}
+	for i := 3; i <= 7; i++ {
+		if _, err := validateOmronSeries(parts[i]); err != nil {
+			return fmt.Errorf("invalid data series at part %d: %w", i, err)
+		}
 	}
 	if _, err := parseHourlyResponse(raw); err != nil {
 		return err
 	}
 	return nil
+}
+
+func validateOmronSeries(series string) (int, error) {
+	fields := strings.Split(series, ",")
+	if len(fields) < 1 || len(fields) > 24 {
+		return 0, fmt.Errorf("unexpected field count: %d (expected 1-24)", len(fields))
+	}
+	for _, f := range fields {
+		token := strings.TrimSpace(f)
+		if token == "" || token == "-" {
+			continue
+		}
+		if _, err := strconv.Atoi(token); err != nil {
+			return 0, fmt.Errorf("non-numeric token %q", token)
+		}
+	}
+	return len(fields), nil
 }
