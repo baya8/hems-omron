@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -210,7 +209,7 @@ func TestVerifyOmronCandidate_RealMockServer(t *testing.T) {
 	}
 }
 
-func TestDiscover_Step0_ARPHit(t *testing.T) {
+func TestDiscover_Step1_ARPHit(t *testing.T) {
 	arpData := strings.Join([]string{
 		"IP address       HW type     Flags       HW address            Mask     Device",
 		"192.168.1.12     0x1         0x2         AA:BB:CC:DD:EE:FF     *        docker0",
@@ -221,7 +220,6 @@ func TestDiscover_Step0_ARPHit(t *testing.T) {
 		t.Fatalf("failed to write arp file: %v", err)
 	}
 
-	dnsCalls := 0
 	tcpProbes := 0
 	var verifiedOrder []string
 
@@ -231,10 +229,6 @@ func TestDiscover_Step0_ARPHit(t *testing.T) {
 		ProcNetARPPath: arpPath,
 		DetectLANFunc: func() (*LANInfo, error) {
 			return makeTestLAN("eth0", "192.168.1.200", "192.168.1.1", "192.168.1.0/24"), nil
-		},
-		LookupHostFunc: func(ctx context.Context, host string, gatewayIP net.IP) ([]string, error) {
-			dnsCalls++
-			return nil, errors.New("should not be called")
 		},
 		ProbeTCPFunc: func(ctx context.Context, addr string, timeout time.Duration) error {
 			tcpProbes++
@@ -257,54 +251,11 @@ func TestDiscover_Step0_ARPHit(t *testing.T) {
 	if got != "192.168.1.10" {
 		t.Errorf("got %q, want %q", got, "192.168.1.10")
 	}
-	if dnsCalls != 0 || tcpProbes != 0 {
-		t.Errorf("expected 0 DNS calls and 0 TCP probes, got dns=%d tcp=%d", dnsCalls, tcpProbes)
+	if tcpProbes != 0 {
+		t.Errorf("expected 0 TCP probes, got tcp=%d", tcpProbes)
 	}
 	if len(verifiedOrder) != 1 || verifiedOrder[0] != "192.168.1.10" {
 		t.Errorf("expected physical iface IP to be verified first, got %v", verifiedOrder)
-	}
-}
-
-func TestDiscover_Step1_DNSHit(t *testing.T) {
-	tcpProbes := 0
-
-	d := &Discoverer{
-		DeviceID: "DEV001",
-		Hostname: "solar-monitor",
-		DetectLANFunc: func() (*LANInfo, error) {
-			return makeTestLAN("eth0", "192.168.1.200", "192.168.1.1", "192.168.1.0/24"), nil
-		},
-		LookupHostFunc: func(ctx context.Context, host string, gatewayIP net.IP) ([]string, error) {
-			if host != "solar-monitor" {
-				t.Errorf("unexpected hostname: %q", host)
-			}
-			if gatewayIP.String() != "192.168.1.1" {
-				t.Errorf("unexpected gatewayIP: %q", gatewayIP.String())
-			}
-			return []string{"192.168.1.1", "192.168.1.15"}, nil
-		},
-		ProbeTCPFunc: func(ctx context.Context, addr string, timeout time.Duration) error {
-			tcpProbes++
-			return errors.New("should not be called")
-		},
-		VerifyFunc: func(ip string) error {
-			if ip == "192.168.1.15" {
-				return nil
-			}
-			return fmt.Errorf("unexpected verify target: %s", ip)
-		},
-		SleepFunc: func(time.Duration) {},
-	}
-
-	got, err := d.Discover(context.Background(), "20260101")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if got != "192.168.1.15" {
-		t.Errorf("got %q, want %q", got, "192.168.1.15")
-	}
-	if tcpProbes != 0 {
-		t.Errorf("expected 0 TCP probes on DNS hit, got %d", tcpProbes)
 	}
 }
 
@@ -320,9 +271,6 @@ func TestDiscover_Step2_SequentialTCPProbe(t *testing.T) {
 		ProbeInterval: 100 * time.Millisecond,
 		DetectLANFunc: func() (*LANInfo, error) {
 			return makeTestLAN("eth0", "192.168.1.6", "192.168.1.1", "192.168.1.0/24"), nil
-		},
-		LookupHostFunc: func(ctx context.Context, host string, gatewayIP net.IP) ([]string, error) {
-			return nil, errors.New("nxdomain")
 		},
 		ProbeTCPFunc: func(ctx context.Context, addr string, timeout time.Duration) error {
 			cur := inFlight.Add(1)
@@ -387,9 +335,6 @@ func TestDiscover_Step2_RespectsMaxHost30(t *testing.T) {
 		ScanMaxHost: DefaultScanMaxHost,
 		DetectLANFunc: func() (*LANInfo, error) {
 			return makeTestLAN("eth0", "192.168.1.200", "192.168.1.1", "192.168.1.0/24"), nil
-		},
-		LookupHostFunc: func(ctx context.Context, host string, gatewayIP net.IP) ([]string, error) {
-			return nil, errors.New("nxdomain")
 		},
 		ProbeTCPFunc: func(ctx context.Context, addr string, timeout time.Duration) error {
 			host, _, _ := net.SplitHostPort(addr)

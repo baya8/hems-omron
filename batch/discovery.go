@@ -15,16 +15,14 @@ import (
 )
 
 const (
-	DefaultScanMaxHost    = 30
-	MinScanMaxHost        = 2
-	MaxScanMaxHost        = 254
-	DefaultDeviceHostname = "solar-monitor"
+	DefaultScanMaxHost = 30
+	MinScanMaxHost     = 2
+	MaxScanMaxHost     = 254
 
 	defaultProcNetRoutePath  = "/proc/net/route"
 	defaultProcNetARPPath    = "/proc/net/arp"
 	defaultProbeDialTimeout  = 200 * time.Millisecond
 	defaultProbeInterval     = 100 * time.Millisecond
-	defaultDNSLookupTimeout  = 1500 * time.Millisecond
 	defaultVerifyDialTimeout = 1 * time.Second
 	defaultVerifyIOTimeout   = 3 * time.Second
 
@@ -51,7 +49,6 @@ type arpEntry struct {
 type Discoverer struct {
 	Port             string
 	DeviceID         string
-	Hostname         string
 	KnownMAC         string
 	ScanMaxHost      int
 	ProbeDialTimeout time.Duration
@@ -60,21 +57,16 @@ type Discoverer struct {
 	ProcNetRoutePath string
 	ProcNetARPPath   string
 	DetectLANFunc    func() (*LANInfo, error)
-	LookupHostFunc   func(ctx context.Context, host string, gatewayIP net.IP) ([]string, error)
 	ProbeTCPFunc     func(ctx context.Context, addr string, timeout time.Duration) error
 	VerifyFunc       func(ip string) error
 	SleepFunc        func(d time.Duration)
 }
 
-// Discover は ARP キャッシュ -> DNS (solar-monitor) -> 完全直列 TCP:80 プローブ (.2..ScanMaxHost) の順に探索する
+// Discover は ARP キャッシュ -> 完全直列 TCP:80 プローブ (.2..ScanMaxHost) の順に探索する
 func (d *Discoverer) Discover(ctx context.Context, verifyDate string) (string, error) {
 	port := d.Port
 	if port == "" {
 		port = "80"
-	}
-	hostname := strings.TrimSpace(d.Hostname)
-	if hostname == "" {
-		hostname = DefaultDeviceHostname
 	}
 	arpPath := d.ProcNetARPPath
 	if arpPath == "" {
@@ -101,20 +93,20 @@ func (d *Discoverer) Discover(ctx context.Context, verifyDate string) (string, e
 
 	lan, lanErr := detectLAN()
 	if lanErr != nil {
-		log.Printf("[Discovery] Failed to detect physical LAN info (Step 0/1 only): %v", lanErr)
+		log.Printf("[Discovery] Failed to detect physical LAN info (ARP cache only): %v", lanErr)
 	}
 
 	tried := make(map[string]bool)
 
-	// Step 0: 既存 ARP キャッシュの受動参照 (0 パケット)
+	// Step 1: 既存 ARP キャッシュの受動参照 (0 パケット)
 	if d.KnownMAC != "" {
 		knownMAC, err := normalizeMAC(d.KnownMAC)
 		if err != nil {
-			log.Printf("[Discovery] Step 0 skipped due to invalid known MAC %q: %v", d.KnownMAC, err)
+			log.Printf("[Discovery] Step 1 (ARP) skipped due to invalid known MAC %q: %v", d.KnownMAC, err)
 		} else if knownMAC != "" {
 			entries, err := readARPFile(arpPath)
 			if err != nil {
-				log.Printf("[Discovery] Step 0 ARP read failed: %v", err)
+				log.Printf("[Discovery] Step 1 (ARP) read failed: %v", err)
 			} else {
 				candidates := selectARPCandidates(entries, knownMAC, lan)
 				for _, ip := range candidates {
@@ -122,42 +114,14 @@ func (d *Discoverer) Discover(ctx context.Context, verifyDate string) (string, e
 						continue
 					}
 					tried[ip] = true
-					log.Printf("[Discovery] Step 0 (ARP) verifying candidate %s for MAC %s", ip, knownMAC)
+					log.Printf("[Discovery] Step 1 (ARP) verifying candidate %s for MAC %s", ip, knownMAC)
 					if err := verify(ip); err == nil {
 						log.Printf("[Discovery] Found OMRON device via ARP cache: %s", ip)
 						return ip, nil
 					} else {
-						log.Printf("[Discovery] Step 0 (ARP) candidate %s rejected: %v", ip, err)
+						log.Printf("[Discovery] Step 1 (ARP) candidate %s rejected: %v", ip, err)
 					}
 				}
-			}
-		}
-	}
-
-	// Step 1: ホスト名 (solar-monitor) の名前解決 (OS DNS + ルーター DNS 直接問い合わせ)
-	lookupHost := d.LookupHostFunc
-	if lookupHost == nil {
-		lookupHost = defaultLookupHost
-	}
-	var gatewayIP net.IP
-	if lan != nil {
-		gatewayIP = lan.GatewayIP
-	}
-	dnsIPs, dnsErr := lookupHost(ctx, hostname, gatewayIP)
-	if dnsErr != nil {
-		log.Printf("[Discovery] Step 1 (DNS) lookup for %q returned error: %v", hostname, dnsErr)
-	} else {
-		for _, ip := range dnsIPs {
-			if tried[ip] || !isSafeCandidateIP(ip, lan) {
-				continue
-			}
-			tried[ip] = true
-			log.Printf("[Discovery] Step 1 (DNS) verifying candidate %s for host %q", ip, hostname)
-			if err := verify(ip); err == nil {
-				log.Printf("[Discovery] Found OMRON device via DNS (%s): %s", hostname, ip)
-				return ip, nil
-			} else {
-				log.Printf("[Discovery] Step 1 (DNS) candidate %s rejected: %v", ip, err)
 			}
 		}
 	}
@@ -445,57 +409,6 @@ func isSafeCandidateIP(ipStr string, lan *LANInfo) bool {
 		}
 	}
 	return true
-}
-
-func defaultLookupHost(ctx context.Context, host string, gatewayIP net.IP) ([]string, error) {
-	seen := make(map[string]bool)
-	var ips []string
-	var lastErr error
-
-	addIPs := func(found []string) {
-		for _, ip := range found {
-			parsed := net.ParseIP(ip)
-			if parsed == nil || parsed.To4() == nil {
-				continue
-			}
-			s := parsed.To4().String()
-			if !seen[s] {
-				seen[s] = true
-				ips = append(ips, s)
-			}
-		}
-	}
-
-	sysCtx, cancelSys := context.WithTimeout(ctx, defaultDNSLookupTimeout)
-	defer cancelSys()
-	if found, err := net.DefaultResolver.LookupHost(sysCtx, host); err == nil {
-		addIPs(found)
-	} else {
-		lastErr = err
-	}
-
-	if gatewayIP != nil && gatewayIP.To4() != nil {
-		gwAddr := net.JoinHostPort(gatewayIP.To4().String(), "53")
-		routerResolver := &net.Resolver{
-			PreferGo: true,
-			Dial: func(dialCtx context.Context, _, _ string) (net.Conn, error) {
-				d := net.Dialer{Timeout: defaultDNSLookupTimeout}
-				return d.DialContext(dialCtx, "udp", gwAddr)
-			},
-		}
-		gwCtx, cancelGW := context.WithTimeout(ctx, defaultDNSLookupTimeout)
-		defer cancelGW()
-		if found, err := routerResolver.LookupHost(gwCtx, host); err == nil {
-			addIPs(found)
-		} else {
-			lastErr = err
-		}
-	}
-
-	if len(ips) > 0 {
-		return ips, nil
-	}
-	return nil, lastErr
 }
 
 func defaultProbeTCP(ctx context.Context, addr string, timeout time.Duration) error {
